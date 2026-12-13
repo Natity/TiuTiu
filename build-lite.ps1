@@ -89,18 +89,24 @@ Write-Host "[6/6] 签名"
 $keyDir = "E:\ChatApp\keys"
 New-Item -ItemType Directory -Force $keyDir | Out-Null
 $ks = Join-Path $keyDir "tiutiu.jks"
+# 绝对不允许自动生成新密钥：换了签名就装不上、服务端也会 403。
+$officialCertSha256 = "8119BD9EFCFA550E8838CFFA46AD80D393D53A8832182716C300923C7FDD1EE4"
 if (-not (Test-Path $ks)) {
-    & $keytool -genkeypair -v -keystore $ks -alias tiutiu `
-        -keyalg RSA -keysize 2048 -validity 10000 `
-        -storepass tiutiu2026 -keypass tiutiu2026 `
-        -dname "CN=TiuTiu, OU=Natity, O=Natity, L=CN, C=CN" | Out-Null
+    throw "缺少官方签名密钥 $ks —— 不要重新生成，请从备份恢复 tiutiu.jks（证书 SHA-256 必须是 $officialCertSha256）"
 }
 $final = Join-Path $Out "TiuTiu-lite.apk"
 & $java -jar $signJar sign --ks $ks --ks-pass pass:tiutiu2026 --key-pass pass:tiutiu2026 `
     --out $final (Join-Path $Out "aligned.apk")
 if ($LASTEXITCODE -ne 0) { throw "签名失败" }
 
-& $java -jar $signJar verify --print-certs $final | Select-Object -First 3
+$certs = & $java -jar $signJar verify --print-certs $final 2>&1
+$certs | Select-Object -First 3
+$actual = ($certs | Select-String -Pattern 'certificate SHA-256 digest: ([0-9a-fA-F]+)' |
+    ForEach-Object { $_.Matches[0].Groups[1].Value })
+if (-not $actual -or $actual.ToUpper() -ne $officialCertSha256) {
+    throw "签名证书不对：实际 $actual ，必须是 $officialCertSha256（否则客户端装不上、服务端拒绝）"
+}
+Write-Host "签名校验通过: $officialCertSha256"
 
 $size = [math]::Round((Get-Item $final).Length / 1MB, 2)
 Write-Host ""
